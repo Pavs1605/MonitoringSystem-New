@@ -1,7 +1,7 @@
 # Monitoring System
 
 Five Maven projects: two UDP sensor simulators, the WarehouseService, the CentralMonitoringService and a test
-MonitoringClient. Design: [SYSTEM-ARCHITECTURE.md](SYSTEM-ARCHITECTURE.md). The full end-to-end test is in
+MonitoringClient, plus a browser MonitoringDashboard (plain HTML/JS, [MonitoringDashboard/README.md](MonitoringDashboard/README.md)). Design: [SYSTEM-ARCHITECTURE.md](SYSTEM-ARCHITECTURE.md). The full end-to-end test is in
 [Test the complete flow](#test-the-complete-flow) below.
 
 ## UDP sensor simulators
@@ -33,7 +33,7 @@ Terminal alternative (inside the project folder): `mvn compile exec:java` runs t
 
 ## Test the complete flow
 
-Sensors → (UDP) → WarehouseService → Postgres + outbox → Kafka → CentralMonitoringService → (WebSocket) → MonitoringClient.
+Sensors → (UDP) → WarehouseService → Postgres + outbox → Kafka → CentralMonitoringService → (WebSocket) → MonitoringClient and MonitoringDashboard.
 Commands below are for Windows `cmd`.
 
 ### Quick start: everything in Docker (except the sensors)
@@ -43,11 +43,13 @@ Needs only Docker Desktop (no local Java, Maven, Postgres or Kafka). From the re
 docker compose up -d --build
 docker compose ps
 ```
-The first build downloads Maven dependencies and takes a few minutes. All five containers should show `Up`, four of them `(healthy)`:
-`monitoring-postgres`, `monitoring-kafka`, `monitoring-warehouse`, `monitoring-central`, `monitoring-client`.
-They start in the order of section 2 below (Postgres and Kafka, then the warehouse, which creates the topics, then Central, then the client).
+The first build downloads Maven dependencies and takes a few minutes. All six containers should show `Up`, four of them `(healthy)`:
+`monitoring-postgres`, `monitoring-kafka`, `monitoring-warehouse`, `monitoring-central`, `monitoring-client`, `monitoring-dashboard`.
+They start in the order of section 2 below (Postgres and Kafka, then the warehouse, which creates the topics, then Central, then the client and the dashboard).
 
-**Ports 5432, 9092, 8080, 9000 and UDP 3344/3355 must be free on your machine.** Stop a local PostgreSQL service first (Windows: Services → `postgresql-x64-<version>` → Stop, or `net stop postgresql-x64-<version>` in an admin `cmd`), and stop any WarehouseService, Central or Kafka started from IntelliJ.
+Open the dashboard at <http://localhost:3000>: Temperature and Humidity tabs, each with Readings and Alarms, and a popup in the top-right corner for every alarm until you close it.
+
+**Ports 5432, 9092, 8080, 9000, 3000 and UDP 3344/3355 must be free on your machine.** Stop a local PostgreSQL service first (Windows: Services → `postgresql-x64-<version>` → Stop, or `net stop postgresql-x64-<version>` in an admin `cmd`), and stop any WarehouseService, Central or Kafka started from IntelliJ.
 
 Watch Central and the client, then send readings (step 3) or start the sensors from IntelliJ; they reach the warehouse container on `localhost:3344` / `3355` unchanged:
 ```
@@ -93,7 +95,8 @@ Run each with the green arrow in IntelliJ, or with the command shown, from the p
 | 1 | `WarehouseService` | `WarehouseApplication` | `mvn spring-boot:run` | `TEMPERATURE listener bound on ...:3344`, `HUMIDITY listener bound on ...:3355` |
 | 2 | `CentralMonitoringService` | `CentralMonitoringApplication` | `mvn spring-boot:run` | `Netty started on port 9000` and partitions assigned for group `central-monitoring-service` |
 | 3 | `MonitoringClient` | `MonitoringClientApp` | `mvn compile exec:java` | `Connected to ws://localhost:9000/ws/readings` |
-| 4 | `TemperatureSensor`, `HumiditySensor` (optional) | `TemperatureSensorApp`, `HumiditySensorApp` | `mvn compile exec:java` | `Sent [sensor_id=t1; value=...]` |
+| 4 | `MonitoringDashboard` (optional) | – | open `MonitoringDashboard/index.html` in a browser | status `Connected to ws://localhost:9000/ws/readings` next to the title |
+| 5 | `TemperatureSensor`, `HumiditySensor` (optional) | `TemperatureSensorApp`, `HumiditySensorApp` | `mvn compile exec:java` | `Sent [sensor_id=t1; value=...]` |
 
 The simulators send slowly (t1 every 2 min, t2 3 min, h1 4 min, h2 5 min), so for a demo send readings by hand (step 3).
 
@@ -124,6 +127,7 @@ powershell -c "$c=New-Object Net.Sockets.UdpClient; $b=[Text.Encoding]::UTF8.Get
 |---|---|---|
 | WarehouseService | `INFO ... Stored TEMPERATURE reading <uuid> : sensor_id=t1; value=30`, then `Processed batch of 1 outbox rows` | same (the warehouse does not check thresholds) |
 | CentralMonitoringService | `INFO ... Reading w1 t1 TEMPERATURE = 30 CELSIUS at <receivedAt>` | the INFO line, then `WARN ... ******* w1 t2 sensor value 36 CELSIUS has crossed threshold 35 CELSIUS on <receivedAt> *******` |
+| MonitoringDashboard | a new top row in Temperature (or Humidity) → Readings | the row in Readings, a row in Alarms, and a red popup in the top-right corner that stays until closed |
 | MonitoringClient | `Received: {"messageType":"READING","readingId":"<uuid>","warehouseId":"w1","sensorId":"t1",...}` | two lines for the same `readingId`: the READING, then `Received: {"messageType":"ALARM",...,"threshold":35,"thresholdUnit":"CELSIUS"}` |
 
 ### 5. Invalid input (dropped at the warehouse)
@@ -170,6 +174,7 @@ For step 6 use `docker exec -it monitoring-postgres psql -U postgres -d postgres
 
 - **Central down:** stop Central, send a few readings (they pile up in Kafka; `kafka-consumer-groups` shows `LAG` > 0), start Central again. It resumes from its committed offset, logs every missed reading, and raises an ALARM for every one above its threshold, however old (C-D17, C-D30).
 - **Kafka down:** stop Kafka, send a reading. The warehouse still stores it and logs `WARN ... Send of reading ... failed (retry n in ...)` with a growing backoff (1 s up to 60 s); the outbox row stays `pending`. Start Kafka again and the row is sent and reaches Central (W-D40).
+- **Dashboard reconnect:** stop Central while the dashboard is open. The status shows `Disconnected. Retry 1 of 3 in 3 s ...`; start Central within about 20 s and it reconnects, otherwise it shows `Disconnected` and needs a page refresh (UI-D7).
 - **Client down:** stop the MonitoringClient. Central keeps logging; messages sent while no client is connected are not replayed to the feed (C-D4). On start, the client retries 3 s, 6 s, 12 s if Central is not up yet.
 
 ### 9. Second warehouse (multi-warehouse monitoring)

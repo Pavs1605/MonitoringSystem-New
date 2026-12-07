@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Monitoring Dashboard</title>
+    <link rel="stylesheet" href="styles.css">
+    <!-- UI-D4: runtime settings (WebSocket URL, max entries). Docker Compose regenerates this file from env variables. -->
+    <script src="config.js"></script>
+    <script src="app.js" defer></script>
+</head>
+<body>
+<header class="top-bar">
+    <h1>Monitoring Dashboard</h1>
+    <span id="connection-status" class="status status-connecting">Connecting...</span>
+</header>
+
+<!-- Main tabs: one per sensor type -->
+<nav class="tabs main-tabs" role="tablist">
+    <button class="tab active" data-type="TEMPERATURE" role="tab">Temperature</button>
+    <button class="tab" data-type="HUMIDITY" role="tab">Humidity</button>
+</nav>
+
+<main>
+    <!-- One panel per sensor type, each with a Readings and an Alarms sub-tab -->
+    <section class="type-panel active" data-type="TEMPERATURE">
+        <nav class="tabs sub-tabs" role="tablist">
+            <button class="tab active" data-view="readings" role="tab">Readings</button>
+            <button class="tab" data-view="alarms" role="tab">Alarms</button>
+        </nav>
+        <div class="view active" data-view="readings">
+            <table>
+                <thead><tr><th>Received at</th><th>Warehouse</th><th>Sensor</th><th>Value</th></tr></thead>
+                <tbody id="TEMPERATURE-readings"><tr class="empty"><td colspan="4">No readings yet</td></tr></tbody>
+            </table>
+        </div>
+        <div class="view" data-view="alarms">
+            <table>
+                <thead><tr><th>Received at</th><th>Warehouse</th><th>Sensor</th><th>Value</th><th>Threshold</th></tr></thead>
+                <tbody id="TEMPERATURE-alarms"><tr class="empty"><td colspan="5">No alarms yet</td></tr></tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="type-panel" data-type="HUMIDITY">
+        <nav class="tabs sub-tabs" role="tablist">
+            <button class="tab active" data-view="readings" role="tab">Readings</button>
+            <button class="tab" data-view="alarms" role="tab">Alarms</button>
+        </nav>
+        <div class="view active" data-view="readings">
+            <table>
+                <thead><tr><th>Received at</th><th>Warehouse</th><th>Sensor</th><th>Value</th></tr></thead>
+                <tbody id="HUMIDITY-readings"><tr class="empty"><td colspan="4">No readings yet</td></tr></tbody>
+            </table>
+        </div>
+        <div class="view" data-view="alarms">
+            <table>
+                <thead><tr><th>Received at</th><th>Warehouse</th><th>Sensor</th><th>Value</th><th>Threshold</th></tr></thead>
+                <tbody id="HUMIDITY-alarms"><tr class="empty"><td colspan="5">No alarms yet</td></tr></tbody>
+            </table>
+        </div>
+    </section>
+</main>
+
+<!-- UI-D6: alarm popups, top-right corner, one per alarm, stay until the user closes them -->
+<div id="alarm-popups" aria-live="assertive"></div>
+</body>
+</html>

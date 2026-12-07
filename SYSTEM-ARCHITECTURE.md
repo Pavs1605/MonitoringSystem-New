@@ -9,9 +9,9 @@ The full decision logs are kept in each project's own document:
 | WarehouseService | [WarehouseService/architecture.md](WarehouseService/architecture.md) (D1–D42) |
 | CentralMonitoringService and MonitoringClient | [CentralMonitoringService/architecture.md](CentralMonitoringService/architecture.md) (D1–D39) |
 
-> **Core vs test tools.** The solution is the **WarehouseService** and the **CentralMonitoringService**. The sensor simulators (TemperatureSensor, HumiditySensor) only simulate devices and generate load for testing, and the MonitoringClient only stands in for a frontend. None of these three is part of the core; the core services work with any UDP sender (for example netcat) and any WebSocket client.
+> **Core vs test tools.** The solution is the **WarehouseService** and the **CentralMonitoringService**. The sensor simulators (TemperatureSensor, HumiditySensor) only simulate devices and generate load for testing, and the MonitoringClient only stands in for a frontend. The MonitoringDashboard (section 4.6) is a browser view of the same feed. None of these three is part of the core; the core services work with any UDP sender (for example netcat) and any WebSocket client.
 
-D-numbers below refer to those documents. Each document numbers its decisions separately: **S-D** = sensors, **W-D** = warehouse, **C-D** = central.
+D-numbers below refer to those documents. Each document numbers its decisions separately: **S-D** = sensors, **W-D** = warehouse, **C-D** = central. The dashboard's decisions are listed in section 4.6 of this document: **UI-D**.
 
 ---
 
@@ -55,6 +55,7 @@ flowchart LR
     end
 
     MC["MonitoringClient<br/>(plain Java, Reactor Netty WS client)"]
+    MD["MonitoringDashboard<br/>(browser, plain HTML/JS,<br/>nginx :3000)"]
 
     T -- "UDP sensor_id=t1; value=31" --> U1
     H -- "UDP sensor_id=h1; value=40" --> U2
@@ -72,6 +73,7 @@ flowchart LR
     RP --> LOG
     RP --> SINK
     SINK -- "READING / ALARM JSON" --> MC
+    SINK -- "READING / ALARM JSON" --> MD
 ```
 
 The same diagram as plain text, for viewers that do not render Mermaid:
@@ -100,6 +102,7 @@ The same diagram as plain text, for viewers that do not render Mermaid:
                  │ WebSocket, broadcast
                  v
           MonitoringClient (logs every READING / ALARM)
+          MonitoringDashboard (browser: tables per type + alarm popups)
 ```
 
 ## 3. End-to-end flow of one reading
@@ -112,7 +115,7 @@ The same diagram as plain text, for viewers that do not render Mermaid:
 6. Central logs `Reading w1 t1 TEMPERATURE = 36 CELSIUS ...` at INFO. Because 36 > 35, it also logs at WARN:
    `******* w1 t1 sensor value 36 CELSIUS has crossed threshold 35 CELSIUS on <receivedAt> *******`
 7. Central pushes a `READING` message, then an `ALARM` message for the same `readingId`, to every connected WebSocket client and commits the Kafka offset.
-8. MonitoringClient logs both messages it received.
+8. MonitoringClient logs both messages it received. The MonitoringDashboard adds a row to Temperature → Readings and Temperature → Alarms and opens an alarm popup in the top-right corner.
 
 ## 4. Components
 
@@ -180,6 +183,23 @@ The same diagram as plain text, for viewers that do not render Mermaid:
 | Config | `client.properties`: `central.ws.url=ws://localhost:9000/ws/readings` (C-D9) |
 | Reconnect | Exponential backoff of 3 s, 6 s and 12 s. After the third failure it logs an error and stops. A successful connection resets the count. These values are hard-coded, as a deliberate exception for a test client (C-D10) |
 
+### 4.6 MonitoringDashboard
+
+**Role:** a browser view of Central's live feed. Like the MonitoringClient it only reads the WebSocket; it is not part of the core.
+
+| # | Aspect | Decision |
+|---|---|---|
+| UI-D1 | Stack | Plain HTML, CSS and JavaScript in one page, no framework and no build step |
+| UI-D2 | Location | Its own top-level folder `MonitoringDashboard/`, served separately from Central (Central stays backend-only) |
+| UI-D3 | Serving | `nginx:1.27-alpine` container in Docker Compose on port 3000. Without Docker, `index.html` can be opened directly in a browser |
+| UI-D4 | Config | `config.js` read at runtime: `wsUrl` (default `ws://localhost:9000/ws/readings`) and `maxEntries`. In Docker it is regenerated on start from `DASHBOARD_WS_URL` and `DASHBOARD_MAX_ENTRIES`. The URL must be reachable from the browser, so Compose uses `localhost:9000` |
+| UI-D5 | Layout and retention | Tabs Temperature and Humidity, each with Readings and Alarms sub-tabs. Tables show the newest row on top and keep the last 200 rows each (configurable). A refresh starts empty, because the feed has no history (C-D4) |
+| UI-D6 | Alarm popups | One popup per ALARM, stacked in the top-right corner (newest on top), each stays until the user closes it. The stack scrolls when it is taller than the screen |
+| UI-D7 | Reconnect | Same as the MonitoringClient (C-D10): retry after 3 s, 6 s, 12 s, then stop and show "Disconnected" (refresh to try again). A successful connect resets the count. Hard-coded |
+| UI-D8 | Readings view | Tables only (received at, warehouse, sensor, value + unit; alarms add the threshold). No charts |
+
+Central needs no change: browsers do not apply CORS to WebSockets, and Central's WebFlux handler does not check the `Origin` header. Feed values are inserted as text (never as HTML).
+
 ## 5. Cross-cutting choices
 
 | Topic | Choice |
@@ -202,15 +222,16 @@ The same diagram as plain text, for viewers that do not render Mermaid:
 | Kafka | 9092 (local broker) |
 | Second warehouse (profile `w2`) | UDP 4344 / 4355, HTTP 8081, database `warehouse_w2` (W-D41) |
 | CentralMonitoringService WebSocket | 9000, `/ws/readings` |
+| MonitoringDashboard (Docker) | 3000: `http://localhost:3000` |
 
 ## 7. Start order for a local run
 
-Everything except the sensors also runs with one command, `docker compose up -d --build` from the repo root: `docker-compose.yml` builds the WarehouseService, Central and MonitoringClient images (multi-stage Dockerfile in each project) and starts them in this order with health checks, next to `postgres:16` and `apache/kafka:3.9.1` (KRaft). The sensors keep sending to `localhost:3344/3355`, which is mapped to the warehouse container. `docker compose up -d postgres kafka` starts only the infrastructure. See the root README.
+Everything except the sensors also runs with one command, `docker compose up -d --build` from the repo root: `docker-compose.yml` builds the WarehouseService, Central and MonitoringClient images (multi-stage Dockerfile in each project) and the MonitoringDashboard image (nginx) and starts them in this order with health checks, next to `postgres:16` and `apache/kafka:3.9.1` (KRaft). The sensors keep sending to `localhost:3344/3355`, which is mapped to the warehouse container. `docker compose up -d postgres kafka` starts only the infrastructure. See the root README.
 
 1. PostgreSQL and Kafka (Docker, as above, or local installs)
 2. WarehouseService (runs the Liquibase migrations and creates the topics)
 3. CentralMonitoringService
-4. MonitoringClient
+4. MonitoringClient and MonitoringDashboard
 5. TemperatureSensor and HumiditySensor
 
 Step-by-step test of the complete flow (manual UDP commands, expected logs, Fahrenheit, DB and Kafka checks): root [README.md](README.md#test-the-complete-flow).

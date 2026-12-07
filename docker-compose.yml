@@ -1,10 +1,11 @@
-# Whole system except the sensors: PostgreSQL, Kafka, WarehouseService, CentralMonitoringService, MonitoringClient.
+# Whole system except the sensors: PostgreSQL, Kafka, WarehouseService, CentralMonitoringService, MonitoringClient,
+# MonitoringDashboard (open http://localhost:3000).
 #   Start everything:      docker compose up -d --build
 #   Follow the output:     docker compose logs -f central-monitoring-service monitoring-client
 #   Infrastructure only:   docker compose up -d postgres kafka      (then run the apps from IntelliJ / Maven)
 #   Stop:                  docker compose down                      (add -v to also delete the Postgres data)
 # The sensors (IntelliJ, Maven or netcat) send to localhost:3344 / 3355 as before; those UDP ports are mapped
-# to the WarehouseService container. Ports 5432, 9092, 8080, 9000, 3344/udp and 3355/udp must be free on the host
+# to the WarehouseService container. Ports 5432, 9092, 8080, 9000, 3000, 3344/udp and 3355/udp must be free on the host
 # (stop a local PostgreSQL / Kafka / WarehouseService / Central first).
 # The apps keep their application.properties; only the hostnames are overridden here (Spring env variables).
 services:
@@ -108,6 +109,20 @@ services:
       CENTRAL_WS_URL: ws://central-monitoring-service:9000/ws/readings
     # The client stops after 3 failed reconnects (C-D10); Docker starts it again, e.g. after a Central restart
     restart: unless-stopped
+
+  monitoring-dashboard:
+    # UI-D2/UI-D3: static browser dashboard served by nginx
+    build: ./MonitoringDashboard
+    container_name: monitoring-dashboard
+    depends_on:
+      central-monitoring-service:
+        condition: service_healthy
+    environment:
+      # UI-D4: written into config.js on start. The browser opens the WebSocket, so this is the host address, not the container name
+      DASHBOARD_WS_URL: ws://localhost:9000/ws/readings
+      DASHBOARD_MAX_ENTRIES: "200"
+    ports:
+      - "3000:80"
 
 volumes:
   postgres-data:
